@@ -16,8 +16,12 @@
   },
   {
     "repository": "hardware_xiaomi",
-    "target_path": "hardware/xiaomi",
-    "branch": "cnb-no-dolby"
+    "target_path": "hardware/xiaomi"
+  },
+  {
+    "repository": "hardware_dolby",
+    "target_path": "hardware/dolby",
+    "branch": "cnb-aidl"
   },
   {
     "repository": "device_xiaomi_miuicamera-marble",
