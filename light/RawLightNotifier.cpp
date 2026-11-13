@@ -682,7 +682,7 @@ void RawLightNotifier::notify() {
     updateDisplayState(powerState, dbv);
 
     while (mActive) {
-        int rc = poll(pollfds, 2, -1);
+        int rc = poll(pollfds, 2, 500);
         if (rc < 0) {
             if (errno == EINTR) continue;
             PLOG(ERROR) << "failed to poll display sysfs nodes";
