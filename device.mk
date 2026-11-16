@@ -42,7 +42,7 @@ PRODUCT_COPY_FILES += \
 $(call inherit-product, packages/apps/GameBar/gamebar.mk)
 
 # Light
-$(call soong_config_set,xiaomi_sm8450_sensor_notifier,extension_lib,//device/xiaomi/marble:libsensor-notifier-ext-light)
+$(call soong_config_set,xiaomi_sm8450_sensor_notifier,extension_lib,//device/xiaomi/sm8450-common:libsensor-notifier-ext-udals)
 
 # Lineage Health
 $(call soong_config_set,lineage_health,fast_charge_node,/sys/class/qcom-battery/charge_thermal_limit)
