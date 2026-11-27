@@ -57,6 +57,9 @@ constexpr float kRawChangeMinCounts = 15.0f;
 constexpr float kRawChangeRel = 0.03f;
 constexpr float kBigChangeMinCounts = 100.0f;
 constexpr float kBigChangeRel = 0.20f;
+// A raw sample still carries light emitted shortly before it was delivered, so
+// keep subtracting for the brighter level for this long after the panel dims.
+constexpr int64_t kDimHoldNs = 150000000LL;
 
 constexpr int kNumCwbSlots = 2;
 constexpr auto kCwbTimeout = std::chrono::milliseconds(150);
@@ -75,6 +78,12 @@ using aidl::vendor::qti::hardware::display::config::TUIEventType;
 using android::hardware::Return;
 using android::hardware::Void;
 using android::hardware::sensors::V1_0::Event;
+
+int64_t steadyNowNs() {
+    return std::chrono::duration_cast<std::chrono::nanoseconds>(
+                   std::chrono::steady_clock::now().time_since_epoch())
+            .count();
+}
 
 class RawLightSensorCallback : public IEventQueueCallback {
   public:
@@ -459,6 +468,39 @@ void RawLightNotifier::sendReportedLux(float lux) {
     SscCalApiWrapper::getInstance().processMsg(&msg);
 }
 
+void RawLightNotifier::pruneDbvHistoryLocked(int64_t nowNs) {
+    while (!mDbvHistory.empty() && (nowNs - mDbvHistory.front().endNs) >= kDimHoldNs) {
+        mDbvHistory.pop_front();
+    }
+}
+
+void RawLightNotifier::setCurrentDbv(int dbv) {
+    std::lock_guard<std::mutex> lock(mDbvMutex);
+    const int previous = mCurrentDbv.load(std::memory_order_relaxed);
+    if (dbv <= 0) {
+        mDbvHistory.clear();
+    } else if (dbv < previous) {
+        const int64_t nowNs = steadyNowNs();
+        pruneDbvHistoryLocked(nowNs);
+        // Keep levels strictly descending so the front is always the peak.
+        while (!mDbvHistory.empty() && mDbvHistory.back().dbv <= previous) {
+            mDbvHistory.pop_back();
+        }
+        mDbvHistory.push_back({nowNs, previous});
+    }
+    mCurrentDbv.store(dbv, std::memory_order_release);
+}
+
+int RawLightNotifier::peakDbv(int64_t sampleNs) {
+    std::lock_guard<std::mutex> lock(mDbvMutex);
+    const int current = mCurrentDbv.load(std::memory_order_relaxed);
+    if (current <= 0) {
+        return 0;
+    }
+    pruneDbvHistoryLocked(sampleNs);
+    return mDbvHistory.empty() ? current : std::max(current, mDbvHistory.front().dbv);
+}
+
 void RawLightNotifier::handleRawLightEvent(const float raw[4]) {
     if (!mPanelActive.load(std::memory_order_acquire)) {
         return;
@@ -468,14 +510,18 @@ void RawLightNotifier::handleRawLightEvent(const float raw[4]) {
         return;
     }
 
-    const int64_t nowNs = std::chrono::duration_cast<std::chrono::nanoseconds>(
-                                  std::chrono::steady_clock::now().time_since_epoch())
-                                  .count();
+    const int64_t nowNs = steadyNowNs();
     int64_t lastNs = mLastEventTimeNs.load(std::memory_order_relaxed);
     if (lastNs != 0 && (nowNs - lastNs) < kFastEventIntervalNs) {
         return;
     }
     if (!mLastEventTimeNs.compare_exchange_strong(lastNs, nowNs, std::memory_order_acq_rel)) {
+        return;
+    }
+
+    // Resolve the bleed level against the raw sample's time, before any CWB wait.
+    const int bleedDbv = peakDbv(nowNs);
+    if (bleedDbv <= 0) {
         return;
     }
 
@@ -578,12 +624,12 @@ void RawLightNotifier::handleRawLightEvent(const float raw[4]) {
 
         double bleed[4] = {0.0, 0.0, 0.0, 0.0};
         if (hasCwb) {
-            mProcessor->estimateBleed(static_cast<float>(dbv), r, g, b, bleed);
+            mProcessor->estimateBleed(static_cast<float>(bleedDbv), r, g, b, bleed);
         } else {
             // CWB unavailable (e.g. DRM L1 / cast): subtract conservative full-white bleed
             // so OLED light leakage cannot spike auto-brightness in a dark room while real
             // ambient light changes still pass through.
-            mProcessor->estimateBleed(static_cast<float>(dbv), 1.0f, 1.0f, 1.0f, bleed);
+            mProcessor->estimateBleed(static_cast<float>(bleedDbv), 1.0f, 1.0f, 1.0f, bleed);
         }
         float lux = mProcessor->computeLux(raw, bleed);
         shouldReport = mProcessor->filterAndCheckReport(lux, &reportLux);
@@ -597,7 +643,7 @@ void RawLightNotifier::handleRawLightEvent(const float raw[4]) {
 void RawLightNotifier::updateDisplayState(int powerState, int dbv) {
     const bool active = (powerState == kPanelPowerOn && dbv > 0);
     if (active) {
-        mCurrentDbv.store(dbv, std::memory_order_release);
+        setCurrentDbv(dbv);
         mPanelActive.store(true, std::memory_order_release);
         sendBrightness(dbv);
 
@@ -623,7 +669,7 @@ void RawLightNotifier::updateDisplayState(int powerState, int dbv) {
         // Screen OFF, AOD/DOZE, or zero DBV: stop raw sensor stream and tell SLPI
         // backlight=0 so it reverts to zero-wakeup island-mode hw_lux.
         mPanelActive.store(false, std::memory_order_release);
-        mCurrentDbv.store(0, std::memory_order_release);
+        setCurrentDbv(0);
 
         if (mSensorEnabled) {
             Result res = mQueue->disableSensor(mSensorHandle);

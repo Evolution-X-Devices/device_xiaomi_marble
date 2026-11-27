@@ -7,6 +7,7 @@
 #pragma once
 
 #include <atomic>
+#include <deque>
 #include <memory>
 #include <mutex>
 
@@ -26,6 +27,15 @@ class RawLightNotifier : public SensorNotifier {
   private:
     class CwbCapture;
 
+    // A DBV level which was replaced by a lower one at endNs.
+    struct EndedDbv {
+        int64_t endNs;
+        int dbv;
+    };
+
+    void setCurrentDbv(int dbv);
+    int peakDbv(int64_t sampleNs);
+    void pruneDbvHistoryLocked(int64_t nowNs);
     void updateDisplayState(int powerState, int dbv);
     void sendBrightness(int dbv);
     void sendReportedLux(float lux);
@@ -34,6 +44,8 @@ class RawLightNotifier : public SensorNotifier {
     std::unique_ptr<CwbCapture> mCwb;
     std::mutex mAlgoMutex;
     std::mutex mSscMutex;
+    std::mutex mDbvMutex;
+    std::deque<EndedDbv> mDbvHistory;
     std::atomic<bool> mPanelActive{false};
     std::atomic<int> mCurrentDbv{0};
     std::atomic<int64_t> mLastEventTimeNs{0};
