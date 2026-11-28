@@ -1,20 +1,42 @@
 /*
- * Copyright (C) 2024 The LineageOS Project
+ * Copyright (C) 2024-2026 The LineageOS Project
  *
  * SPDX-License-Identifier: Apache-2.0
  */
 
 #pragma once
 
+#include <atomic>
+#include <memory>
+#include <mutex>
+
 #include "SensorNotifier.h"
+#include "UdalsAlgo.h"
 
 class RawLightNotifier : public SensorNotifier {
   public:
-    RawLightNotifier(sp<ISensorManager> manager);
-    ~RawLightNotifier();
+    explicit RawLightNotifier(sp<ISensorManager> manager);
+    ~RawLightNotifier() override;
+
+    void handleRawLightEvent(const float raw[4]);
 
   protected:
-    void notify();
+    void notify() override;
 
-    bool isEnable;
+  private:
+    class CwbCapture;
+
+    void updateDisplayState(int powerState, int dbv);
+    void sendBrightness(int dbv);
+    void sendReportedLux(float lux);
+
+    std::unique_ptr<marble_udals::UdalsProcessor> mProcessor;
+    std::unique_ptr<CwbCapture> mCwb;
+    std::mutex mAlgoMutex;
+    std::mutex mSscMutex;
+    std::atomic<bool> mPanelActive{false};
+    std::atomic<int> mCurrentDbv{0};
+    std::atomic<int64_t> mLastProcessTimeNs{0};
+    bool mSensorEnabled = false;
+    int mLastSentDbv = -1;
 };

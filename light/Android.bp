@@ -4,11 +4,19 @@ cc_library_static {
     srcs: [
         "RawLightNotifier.cpp",
         "SensorNotifierExt.cpp",
+        "UdalsAlgo.cpp",
     ],
     shared_libs: [
         "libbase",
+        "libbinder_ndk",
+        "libnativewindow",
         "libutils",
         "android.frameworks.sensorservice@1.0",
+        "android.hardware.common-V2-ndk",
+        "vendor.qti.hardware.display.config-V7-ndk",
+    ],
+    static_libs: [
+        "libaidlcommonsupport",
     ],
     // Kernel 6.6 display drivers don't export the Xiaomi mi_disp UAPI yet.
     local_include_dirs: ["include"],
