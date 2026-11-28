@@ -100,5 +100,5 @@ PRODUCT_COPY_FILES += \
     $(LOCAL_PATH)/properties/build_IN.prop:$(TARGET_COPY_OUT_RECOVERY)/root/vendor/odm/etc/build_IN.prop
 
 # Vibrator
-$(call soong_config_set,qti_vibrator,effect_lib,libqtivibratoreffect.xiaomi)
+$(call soong_config_set,qti_vibrator,effect_lib,//device/xiaomi/marble:libqtivibratoreffect.marble)
 $(call soong_config_set_bool,qti_vibrator,use_effect_stream,true)
