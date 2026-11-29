@@ -9,4 +9,5 @@
 
     <bool name="config_wifiBridgedSoftApSupported">true</bool>
     <bool name="config_wifiStaWithBridgedSoftApConcurrencySupported">true</bool>
+    <bool name="config_wifiMultiStaMultiInternetConcurrencyEnabled">true</bool>
 </resources>
