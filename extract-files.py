@@ -115,17 +115,70 @@ blob_fixups: blob_fixups_user_type = {
     (
         'vendor/etc/displayconfig/display_id_4630946370515662722.xml',
         'vendor/etc/displayconfig/display_id_4630946480857061762.xml',
-    ): blob_fixup().regex_replace(
-        r'(</highBrightnessMode>\n)(    <ambientLightHorizonLong>)',
-        r'\1'
-        r'    <screenBrightnessRampFastDecrease>0.7047244</screenBrightnessRampFastDecrease>\n'
-        r'    <screenBrightnessRampFastIncrease>0.7047244</screenBrightnessRampFastIncrease>\n'
-        r'    <screenBrightnessRampSlowDecrease>0.05</screenBrightnessRampSlowDecrease>\n'
-        r'    <screenBrightnessRampSlowIncrease>0.05</screenBrightnessRampSlowIncrease>\n'
-        r'    <screenBrightnessRampIncreaseMaxMillis>2000</screenBrightnessRampIncreaseMaxMillis>\n'
-        r'    <screenBrightnessRampDecreaseMaxMillis>3000</screenBrightnessRampDecreaseMaxMillis>\n'
-        r'\2',
-    ),
+    ): blob_fixup()
+        .regex_replace(
+            r'(<screenBrightnessMap>\n        <point>\n            <value>)0\.000854597(</value>)',
+            r'\g<1>0.00075\2',
+        )
+        .regex_replace(
+            r'(</highBrightnessMode>\n)(    <ambientLightHorizonLong>)',
+            r'\1'
+            r'    <screenBrightnessRampFastDecrease>0.7047244</screenBrightnessRampFastDecrease>\n'
+            r'    <screenBrightnessRampFastIncrease>0.7047244</screenBrightnessRampFastIncrease>\n'
+            r'    <screenBrightnessRampSlowDecrease>0.05</screenBrightnessRampSlowDecrease>\n'
+            r'    <screenBrightnessRampSlowIncrease>0.05</screenBrightnessRampSlowIncrease>\n'
+            r'    <screenBrightnessRampIncreaseMaxMillis>2000</screenBrightnessRampIncreaseMaxMillis>\n'
+            r'    <screenBrightnessRampDecreaseMaxMillis>3000</screenBrightnessRampDecreaseMaxMillis>\n'
+            r'\2',
+        )
+        .regex_replace(
+            r'(<ambientLightHorizonShort>1000</ambientLightHorizonShort>\n)(</displayConfiguration>)',
+            r'\1'
+            r'    <evenDimmer enabled="true">\n'
+            r'        <transitionPoint>0.002</transitionPoint>\n'
+            r'        <brightnessMapping>\n'
+            r'            <brightnessPoint>\n'
+            r'                <nits>0.2</nits>\n'
+            r'                <backlight>0.00075</backlight>\n'
+            r'                <brightness>0.0</brightness>\n'
+            r'            </brightnessPoint>\n'
+            r'            <brightnessPoint>\n'
+            r'                <nits>2.0</nits>\n'
+            r'                <backlight>0.000854597</backlight>\n'
+            r'                <brightness>0.002</brightness>\n'
+            r'            </brightnessPoint>\n'
+            r'            <brightnessPoint>\n'
+            r'                <nits>500.0</nits>\n'
+            r'                <backlight>0.499938</backlight>\n'
+            r'                <brightness>0.499938</brightness>\n'
+            r'            </brightnessPoint>\n'
+            r'            <brightnessPoint>\n'
+            r'                <nits>1000.0</nits>\n'
+            r'                <backlight>1.0</backlight>\n'
+            r'                <brightness>1.0</brightness>\n'
+            r'            </brightnessPoint>\n'
+            r'        </brightnessMapping>\n'
+            r'        <luxToMinimumNitsMap>\n'
+            r'            <point>\n'
+            r'                <value>0</value>\n'
+            r'                <nits>0.2</nits>\n'
+            r'            </point>\n'
+            r'            <point>\n'
+            r'                <value>5</value>\n'
+            r'                <nits>0.5</nits>\n'
+            r'            </point>\n'
+            r'            <point>\n'
+            r'                <value>20</value>\n'
+            r'                <nits>1.2</nits>\n'
+            r'            </point>\n'
+            r'            <point>\n'
+            r'                <value>50</value>\n'
+            r'                <nits>2.0</nits>\n'
+            r'            </point>\n'
+            r'        </luxToMinimumNitsMap>\n'
+            r'    </evenDimmer>\n'
+            r'\2',
+        ),
     'vendor/lib64/libssccalapi@2.0.so': blob_fixup()
         .sig_replace('A0 7F 00 94', '1F 20 03 D5')
         .sig_replace('94 7F 00 94', '1F 20 03 D5'),
