@@ -8,7 +8,7 @@
          -2 is invalid so setting will resort to int value specified above.
          Set this to 0.0 to allow screen to go to minimal brightness.
          The user is forbidden from setting the brightness below this level. -->
-    <item format="float" name="config_screenBrightnessSettingMinimumFloat" type="dimen">0.000854597</item>
+    <item format="float" name="config_screenBrightnessSettingMinimumFloat" type="dimen">0.00075</item>
 
     <!-- Maximum screen brightness allowed by the power manager.
          -2 is invalid so setting will resort to int value specified above.
@@ -20,7 +20,10 @@
          -2 is invalid so setting will resort to int value specified above.
          Must be in the range specified by minimum and maximum. -->
     <item format="float" name="config_screenBrightnessSettingDefaultFloat" type="dimen">0.07496032</item>
-    <item format="float" name="config_screenBrightnessDimFloat" type="dimen">0.000854597</item>
+    <item format="float" name="config_screenBrightnessDimFloat" type="dimen">0.002</item>
+
+    <!-- Enable Pixel Even Dimmer for smooth sub-minimum software dimming via DSPP -->
+    <bool name="config_evenDimmerEnabled">true</bool>
 
     <!-- Array of light sensor lux values to define our levels for auto backlight brightness support.
          The N entries of this array define N + 1 control points as follows:
