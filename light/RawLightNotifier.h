@@ -36,7 +36,14 @@ class RawLightNotifier : public SensorNotifier {
     std::mutex mSscMutex;
     std::atomic<bool> mPanelActive{false};
     std::atomic<int> mCurrentDbv{0};
-    std::atomic<int64_t> mLastProcessTimeNs{0};
+    std::atomic<int64_t> mLastEventTimeNs{0};
+    bool mHasLastCwb = false;
+    bool mLastCwbValid = false;
+    int mLastCwbDbv = -1;
+    int64_t mLastCwbTimeNs = 0;
+    float mLastCwbRaw[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+    float mLastCwbRgb[3] = {0.0f, 0.0f, 0.0f};
+    int mSettleSamples = 0;
     bool mSensorEnabled = false;
     int mLastSentDbv = -1;
 };

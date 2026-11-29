@@ -15,14 +15,18 @@
 #include <aidlcommonsupport/NativeHandle.h>
 #include <android-base/logging.h>
 #include <android-base/unique_fd.h>
+#include <android/binder_ibinder.h>
 #include <android/binder_manager.h>
 #include <fcntl.h>
 #include <poll.h>
 #include <vndk/hardware_buffer.h>
 
+#include <algorithm>
 #include <array>
 #include <chrono>
+#include <cmath>
 #include <condition_variable>
+#include <cstdint>
 
 #include "SensorNotifierUtils.h"
 #include "SscCalApi.h"
@@ -42,14 +46,21 @@ constexpr int kPanelPowerOn = 0;
 // sensor: xiaomi.sensor.ambientlight.raw
 constexpr uint32_t kSensorTypeAmbientlightRaw = 33171111;
 
-// 5 Hz sensor request + 4 Hz (250 ms) software throttle: tcs3701 raw streams at
-// 50 Hz regardless of samplingPeriod, so throttling prevents CWB saturation and
-// async HIDL binder queue overflow while matching AutomaticBrightnessController.
+// tcs3701 raw streams at 50 Hz regardless of samplingPeriod. Drop events faster
+// than 4 Hz lock-free, then only issue CWB captures when DBV or raw counts
+// actually changed (2 Hz steady changes, 4 Hz large jumps, 0 Hz static screen).
 constexpr int64_t kSamplePeriodUs = 200000;
-constexpr int64_t kMinProcessIntervalNs = 250000000LL;
+constexpr int64_t kFastEventIntervalNs = 250000000LL;
+constexpr int64_t kNormalCwbIntervalNs = 500000000LL;
+constexpr int64_t kFailedCwbRetryNs = 2000000000LL;
+constexpr float kRawChangeMinCounts = 15.0f;
+constexpr float kRawChangeRel = 0.03f;
+constexpr float kBigChangeMinCounts = 100.0f;
+constexpr float kBigChangeRel = 0.20f;
 
 constexpr int kNumCwbSlots = 2;
 constexpr auto kCwbTimeout = std::chrono::milliseconds(150);
+constexpr auto kStaleSlotTimeout = std::chrono::seconds(5);
 constexpr auto kReconnectBackoff = std::chrono::seconds(2);
 
 using aidl::android::hardware::common::NativeHandle;
@@ -93,11 +104,15 @@ class RawLightNotifier::CwbCapture {
 
     ~CwbCapture() {
         for (auto& slot : mSlots) {
-            std::lock_guard<std::mutex> lock(slot.mutex);
-            if (slot.callback) {
-                slot.callback->detach();
-                slot.callback.reset();
+            std::shared_ptr<SlotCallback> cb;
+            {
+                std::lock_guard<std::mutex> lock(slot.mutex);
+                cb = std::move(slot.callback);
             }
+            if (cb) {
+                cb->detach();
+            }
+            std::lock_guard<std::mutex> lock(slot.mutex);
             if (slot.ahb) {
                 AHardwareBuffer_release(slot.ahb);
                 slot.ahb = nullptr;
@@ -110,9 +125,16 @@ class RawLightNotifier::CwbCapture {
         if (!svc) {
             return false;
         }
+        if (!AIBinder_isAlive(svc->asBinder().get())) {
+            LOG(WARNING) << "IDisplayConfig binder died, resetting connection";
+            resetService();
+            return false;
+        }
         if (!ensureBuffersAllocated()) {
             return false;
         }
+
+        reclaimTimedOutSlots(/*forceAll=*/false);
 
         // Acquire a free slot so we never submit an in-flight buffer handle_id
         // (HWCSession::CWB::PostBuffer rejects duplicate in-flight handle IDs).
@@ -122,6 +144,8 @@ class RawLightNotifier::CwbCapture {
             if (!slot.inFlight && slot.ahb) {
                 slot.inFlight = true;
                 slot.completed = false;
+                slot.timedOut = false;
+                slot.timedOutAt = std::chrono::steady_clock::time_point{};
                 slot.error = -1;
                 chosen = &slot;
                 break;
@@ -161,8 +185,10 @@ class RawLightNotifier::CwbCapture {
             bool signaled = chosen->cv.wait_for(lock, kCwbTimeout,
                                                 [chosen]() { return chosen->completed; });
             if (!signaled) {
-                // Keep inFlight = true; callback will clear it on late completion.
+                // Keep inFlight = true; callback will clear it on late completion,
+                // or reclaimTimedOutSlots() will recover it if composer died.
                 chosen->timedOut = true;
+                chosen->timedOutAt = std::chrono::steady_clock::now();
                 LOG(DEBUG) << "CWB capture timed out";
                 return false;
             }
@@ -254,6 +280,7 @@ class RawLightNotifier::CwbCapture {
         bool inFlight = false;
         bool completed = false;
         bool timedOut = false;
+        std::chrono::steady_clock::time_point timedOutAt{};
         int error = -1;
     };
 
@@ -262,6 +289,40 @@ class RawLightNotifier::CwbCapture {
         slot->inFlight = false;
         slot->completed = false;
         slot->timedOut = false;
+        slot->timedOutAt = std::chrono::steady_clock::time_point{};
+    }
+
+    void reclaimTimedOutSlots(bool forceAll) {
+        const auto now = std::chrono::steady_clock::now();
+        for (auto& slot : mSlots) {
+            std::shared_ptr<SlotCallback> oldCb;
+            {
+                std::lock_guard<std::mutex> lock(slot.mutex);
+                if (!slot.inFlight || !slot.timedOut) {
+                    continue;
+                }
+                if (!forceAll && slot.timedOutAt != std::chrono::steady_clock::time_point{} &&
+                    (now - slot.timedOutAt) < kStaleSlotTimeout) {
+                    continue;
+                }
+                oldCb = slot.callback;
+            }
+
+            // Detach outside slot.mutex to preserve SlotCallback::mSlotMutex -> slot.mutex order.
+            if (oldCb) {
+                oldCb->detach();
+            }
+
+            std::lock_guard<std::mutex> lock(slot.mutex);
+            if (slot.inFlight && slot.timedOut) {
+                slot.callback = ndk::SharedRefBase::make<SlotCallback>(&slot);
+                slot.inFlight = false;
+                slot.completed = false;
+                slot.timedOut = false;
+                slot.timedOutAt = std::chrono::steady_clock::time_point{};
+                slot.error = -1;
+            }
+        }
     }
 
     std::shared_ptr<IDisplayConfig> getService() {
@@ -289,9 +350,12 @@ class RawLightNotifier::CwbCapture {
     }
 
     void resetService() {
-        std::lock_guard<std::mutex> lock(mServiceMutex);
-        mService.reset();
-        mLastConnectAttempt = std::chrono::steady_clock::time_point{};
+        {
+            std::lock_guard<std::mutex> lock(mServiceMutex);
+            mService.reset();
+            mLastConnectAttempt = std::chrono::steady_clock::time_point{};
+        }
+        reclaimTimedOutSlots(/*forceAll=*/true);
     }
 
     bool ensureBuffersAllocated() {
@@ -407,33 +471,119 @@ void RawLightNotifier::handleRawLightEvent(const float raw[4]) {
     const int64_t nowNs = std::chrono::duration_cast<std::chrono::nanoseconds>(
                                   std::chrono::steady_clock::now().time_since_epoch())
                                   .count();
-    int64_t lastNs = mLastProcessTimeNs.load(std::memory_order_relaxed);
-    if (lastNs != 0 && (nowNs - lastNs) < kMinProcessIntervalNs) {
+    int64_t lastNs = mLastEventTimeNs.load(std::memory_order_relaxed);
+    if (lastNs != 0 && (nowNs - lastNs) < kFastEventIntervalNs) {
         return;
     }
-    if (!mLastProcessTimeNs.compare_exchange_strong(lastNs, nowNs, std::memory_order_acq_rel)) {
+    if (!mLastEventTimeNs.compare_exchange_strong(lastNs, nowNs, std::memory_order_acq_rel)) {
         return;
     }
 
+    bool needCwb = false;
+    bool needSettleOnly = false;
+    bool needFallbackOnly = false;
     float r = 0.0f, g = 0.0f, b = 0.0f;
-    bool hasCwb = mCwb && mCwb->captureLinearRgb(&r, &g, &b);
+    bool hasCwb = false;
 
-    // Re-check panel state after CWB wait in case display turned off mid-capture.
-    if (!mPanelActive.load(std::memory_order_acquire)) {
+    {
+        std::lock_guard<std::mutex> lock(mAlgoMutex);
+        const bool dbvChanged = (!mHasLastCwb || dbv != mLastCwbDbv);
+        bool rawChanged = !mHasLastCwb;
+        bool bigChange = !mHasLastCwb;
+        if (mHasLastCwb) {
+            for (int c = 0; c < 4; ++c) {
+                const float diff = std::fabs(raw[c] - mLastCwbRaw[c]);
+                const float changeThresh =
+                        std::max(kRawChangeMinCounts, kRawChangeRel * std::fabs(mLastCwbRaw[c]));
+                if (diff > changeThresh) {
+                    rawChanged = true;
+                }
+                const float bigThresh =
+                        std::max(kBigChangeMinCounts, kBigChangeRel * std::fabs(mLastCwbRaw[c]));
+                if (diff > bigThresh) {
+                    bigChange = true;
+                }
+            }
+        }
+
+        const int64_t sinceCwbNs = (mLastCwbTimeNs != 0) ? (nowNs - mLastCwbTimeNs) : INT64_MAX;
+        const bool cwbBackoffActive = (mHasLastCwb && !mLastCwbValid);
+        if (cwbBackoffActive) {
+            // While CWB is unavailable (DRM L1 / screen cast), strictly rate-limit CWB retries
+            // to 0.5 Hz and keep lux updated with conservative bleed estimation on changes.
+            if (sinceCwbNs >= kFailedCwbRetryNs) {
+                needCwb = true;
+            } else if (dbvChanged || (rawChanged && (bigChange || sinceCwbNs >= kNormalCwbIntervalNs))) {
+                needFallbackOnly = true;
+            }
+        } else if (!mHasLastCwb || dbvChanged) {
+            needCwb = true;
+        } else if (rawChanged && (bigChange || sinceCwbNs >= kNormalCwbIntervalNs)) {
+            needCwb = true;
+        } else if (!rawChanged && mSettleSamples > 0) {
+            needSettleOnly = true;
+            hasCwb = mLastCwbValid;
+            r = mLastCwbRgb[0];
+            g = mLastCwbRgb[1];
+            b = mLastCwbRgb[2];
+        }
+    }
+
+    if (!needCwb && !needSettleOnly && !needFallbackOnly) {
         return;
     }
-    dbv = mCurrentDbv.load(std::memory_order_acquire);
-    if (dbv <= 0) {
-        return;
+
+    if (needCwb) {
+        hasCwb = mCwb && mCwb->captureLinearRgb(&r, &g, &b);
+
+        // Re-check panel state after CWB wait in case display turned off mid-capture.
+        if (!mPanelActive.load(std::memory_order_acquire)) {
+            return;
+        }
+        dbv = mCurrentDbv.load(std::memory_order_acquire);
+        if (dbv <= 0) {
+            return;
+        }
     }
 
     float reportLux = 0.0f;
     bool shouldReport = false;
     {
         std::lock_guard<std::mutex> lock(mAlgoMutex);
+        if (needCwb) {
+            mHasLastCwb = true;
+            mLastCwbValid = hasCwb;
+            mLastCwbDbv = dbv;
+            mLastCwbTimeNs = nowNs;
+            for (int c = 0; c < 4; ++c) {
+                mLastCwbRaw[c] = raw[c];
+            }
+            if (hasCwb) {
+                mLastCwbRgb[0] = r;
+                mLastCwbRgb[1] = g;
+                mLastCwbRgb[2] = b;
+                mSettleSamples = 2;
+            } else {
+                mLastCwbRgb[0] = mLastCwbRgb[1] = mLastCwbRgb[2] = 0.0f;
+                mSettleSamples = 0;
+            }
+        } else if (needFallbackOnly) {
+            mLastCwbDbv = dbv;
+            for (int c = 0; c < 4; ++c) {
+                mLastCwbRaw[c] = raw[c];
+            }
+        } else if (mSettleSamples > 0) {
+            --mSettleSamples;
+        }
+
         double bleed[4] = {0.0, 0.0, 0.0, 0.0};
         if (hasCwb) {
             mProcessor->estimateBleed(static_cast<float>(dbv), r, g, b, bleed);
+        } else {
+            // CWB unavailable (e.g. DRM L1 / cast): subtract conservative full-white bleed
+            // so OLED light leakage cannot spike auto-brightness in a dark room while real
+            // ambient light changes still pass through.
+            mProcessor->estimateBleed(static_cast<float>(dbv), 1.0f, 1.0f, 1.0f, bleed);
         }
         float lux = mProcessor->computeLux(raw, bleed);
         shouldReport = mProcessor->filterAndCheckReport(lux, &reportLux);
@@ -452,9 +602,14 @@ void RawLightNotifier::updateDisplayState(int powerState, int dbv) {
         sendBrightness(dbv);
 
         if (!mSensorEnabled) {
-            mLastProcessTimeNs.store(0, std::memory_order_release);
+            mLastEventTimeNs.store(0, std::memory_order_release);
             {
                 std::lock_guard<std::mutex> lock(mAlgoMutex);
+                mHasLastCwb = false;
+                mLastCwbValid = false;
+                mLastCwbDbv = -1;
+                mLastCwbTimeNs = 0;
+                mSettleSamples = 0;
                 mProcessor->resetFilter();
             }
             Result res = mQueue->enableSensor(mSensorHandle, kSamplePeriodUs, 0);
@@ -480,6 +635,11 @@ void RawLightNotifier::updateDisplayState(int powerState, int dbv) {
         sendBrightness(0);
         {
             std::lock_guard<std::mutex> lock(mAlgoMutex);
+            mHasLastCwb = false;
+            mLastCwbValid = false;
+            mLastCwbDbv = -1;
+            mLastCwbTimeNs = 0;
+            mSettleSamples = 0;
             mProcessor->resetFilter();
         }
     }
