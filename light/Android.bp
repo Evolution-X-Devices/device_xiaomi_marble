@@ -15,7 +15,7 @@ cc_library_static {
         "android.hardware.common-V2-ndk",
         "vendor.qti.hardware.display.config-V7-ndk",
     ],
-    static_libs: [
+    whole_static_libs: [
         "libaidlcommonsupport",
     ],
     // Kernel 6.6 display drivers don't export the Xiaomi mi_disp UAPI yet.
