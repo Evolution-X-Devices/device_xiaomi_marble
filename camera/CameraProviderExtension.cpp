@@ -58,21 +58,27 @@ int32_t getTorchMaxStrengthLevelExt() {
 }
 
 int32_t getTorchStrengthLevelExt() {
-    return std::clamp(get(kTorchNodes[0], kDefaultLevel), 1, kMaxLevel);
+    int32_t level = get(kTorchNodes[0], kDefaultLevel);
+    if (level <= 0) {
+        return kDefaultLevel;
+    }
+    return std::clamp(level, 1, kMaxLevel);
 }
 
 void setTorchStrengthLevelExt(int32_t torchStrength, bool enabled) {
+    // Turning off is left to the camera HAL, which cameraservice calls first.
+    // Never write to the torch LEDs when disabled (re-arms configured=true in
+    // leds-qti-flash and causes subsequent camera flash pulses to be skipped),
+    // and never write 0 to switch_0 (detaches switch0_trigger).
+    if (!enabled) {
+        return;
+    }
+
     int32_t level = std::clamp(torchStrength, 1, kMaxLevel);
 
     for (const auto& node : kTorchNodes) {
         set(node, level);
     }
 
-    // Writing a non zero brightness to the switch applies the new current.
-    // Never write 0 there: the LED core would detach switch0_trigger and the
-    // camera HAL could no longer turn the torch (or the flash) off. Turning
-    // off is left to the HAL, which cameraservice calls first.
-    if (enabled) {
-        set(kSwitchNode, 255);
-    }
+    set(kSwitchNode, 255);
 }
