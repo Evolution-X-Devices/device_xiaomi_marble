@@ -34,6 +34,7 @@
 #include <aidl/android/hardware/vibrator/Effect.h>
 #include <android-base/logging.h>
 #include <algorithm>
+#include <cmath>
 #include <filesystem>
 #include <fstream>
 #include <memory>
@@ -51,6 +52,15 @@ namespace {
 constexpr uint32_t kDefaultPlayRateHz = 24000;
 constexpr uint32_t kDoubleClickGapMs = 50;
 constexpr uint32_t kPrimitiveMask = (1u << 15);
+constexpr float kSlowRiseGain = 3.0f;
+constexpr float kLowTickGain = 0.55f;
+
+void scaleFifoSamples(std::vector<int8_t>& fifoData, float gain) {
+    for (int8_t& sample : fifoData) {
+        const long scaled = std::lround(static_cast<float>(sample) * gain);
+        sample = static_cast<int8_t>(std::clamp(scaled, -127L, 127L));
+    }
+}
 
 constexpr int8_t kNoopData[10] = {0};
 const effect_stream kNoopStream(static_cast<uint32_t>(CompositePrimitive::NOOP), sizeof(kNoopData),
@@ -89,6 +99,13 @@ std::unique_ptr<effect_stream> readEffectStreamFromFile(uint32_t uniqueEffectId)
     if (!data.read(reinterpret_cast<char*>(fifoData.data()), fileSize)) {
         LOG(ERROR) << "Failed to read " << filePath;
         return nullptr;
+    }
+
+    if (uniqueEffectId == (kPrimitiveMask | static_cast<uint32_t>(CompositePrimitive::SLOW_RISE))) {
+        scaleFifoSamples(fifoData, kSlowRiseGain);
+    } else if (uniqueEffectId ==
+               (kPrimitiveMask | static_cast<uint32_t>(CompositePrimitive::LOW_TICK))) {
+        scaleFifoSamples(fifoData, kLowTickGain);
     }
 
     auto result = sEffectFifoData.emplace(uniqueEffectId, std::move(fifoData));
