@@ -120,6 +120,17 @@ blob_fixups: blob_fixups_user_type = {
     ): blob_fixup()
         .call(rename_snpe_cxxabi_symbols, need_tmp_dir=False)
         .add_needed('libsnpe_cxxabi_shim.so'),
+    # Silence batterysecret's 1.5 s klog_write spam (0x5018) and fix its double
+    # close(w19) (0x50c8; keep branch-specific close at 0x50d8/0x5304).
+    'vendor/bin/batterysecret': blob_fixup()
+        .sig_replace(
+            '60 00 80 52 ba 02 00 94 e8 d2 5f 39 28 06 00 36',
+            '60 00 80 52 1f 20 03 d5 e8 d2 5f 39 28 06 00 36',
+        )
+        .sig_replace(
+            'e0 03 13 2a f4 02 00 94 a8 02 14 2a a8 10 00 34',
+            'e0 03 13 2a 1f 20 03 d5 a8 02 14 2a a8 10 00 34',
+        ),
     (
         'vendor/etc/displayconfig/display_id_4630946370515662721.xml',
         'vendor/etc/displayconfig/display_id_4630946370515662722.xml',
@@ -267,15 +278,23 @@ blob_fixups: blob_fixups_user_type = {
         ),
     (
         'vendor/lib64/libTrueSight.so',
-        'vendor/lib64/libalLDC.so',
         'vendor/lib64/libalhLDC.so',
     ): blob_fixup()
-    .clear_symbol_version('AHardwareBuffer_allocate')
-    .clear_symbol_version('AHardwareBuffer_describe')
-    .clear_symbol_version('AHardwareBuffer_lock')
-    .clear_symbol_version('AHardwareBuffer_lockPlanes')
-    .clear_symbol_version('AHardwareBuffer_release')
-    .clear_symbol_version('AHardwareBuffer_unlock'),
+        .clear_symbol_version('AHardwareBuffer_allocate')
+        .clear_symbol_version('AHardwareBuffer_describe')
+        .clear_symbol_version('AHardwareBuffer_lock')
+        .clear_symbol_version('AHardwareBuffer_lockPlanes')
+        .clear_symbol_version('AHardwareBuffer_release')
+        .clear_symbol_version('AHardwareBuffer_unlock'),
+    'vendor/lib64/libalLDC.so': blob_fixup()
+        .clear_symbol_version('AHardwareBuffer_allocate')
+        .clear_symbol_version('AHardwareBuffer_describe')
+        .clear_symbol_version('AHardwareBuffer_lock')
+        .clear_symbol_version('AHardwareBuffer_lockPlanes')
+        .clear_symbol_version('AHardwareBuffer_release')
+        .clear_symbol_version('AHardwareBuffer_unlock')
+        .call(rename_snpe_cxxabi_symbols, need_tmp_dir=False)
+        .add_needed('libsnpe_cxxabi_shim.so'),
 }
 
 module = ExtractUtilsModule(
