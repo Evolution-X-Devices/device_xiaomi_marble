@@ -32,8 +32,9 @@ namespace_imports = [
     'vendor/xiaomi/sm8450-common',
 ]
 
-# C++ ABI imports of libSNPE.so routed to its own libc++_shared.so by
-# libsnpe_cxxabi_shim (device/xiaomi/sm8450-common/compat/snpe_cxxabi.c)
+# C++ ABI imports of libSNPE.so and the camera libraries that ship their own
+# libc++_shared.so, routed to it by libsnpe_cxxabi_shim
+# (device/xiaomi/sm8450-common/compat/snpe_cxxabi.c)
 snpe_cxxabi_symbols = [
     '__gxx_personality_v0',
     '__cxa_allocate_exception',
@@ -43,6 +44,9 @@ snpe_cxxabi_symbols = [
     '__cxa_begin_catch',
     '__cxa_end_catch',
     '__cxa_bad_cast',
+    '__cxa_call_unexpected',
+    '__cxa_demangle',
+    '__cxa_get_exception_ptr',
     '_ZSt17current_exceptionv',
     '_ZSt17rethrow_exceptionSt13exception_ptr',
     '_ZSt18uncaught_exceptionv',
@@ -109,7 +113,17 @@ blob_fixups: blob_fixups_user_type = {
     ),
     'vendor/etc/libnfc-nxp.conf': blob_fixup()
         .regex_replace('DEVICE_HOST_WHITE_LIST', 'DEVICE_HOST_ALLOW_LIST'),
-    'vendor/lib64/libSNPE.so': blob_fixup()
+    (
+        'vendor/lib64/libSNPE.so',
+        'vendor/lib64/libcamera_scene.so',
+        'vendor/lib64/libceres.so',
+        'vendor/lib64/libmialgo_ai_vision.so',
+        'vendor/lib64/libmialgo_ellc.so',
+        'vendor/lib64/libmialgo_snsc.so',
+        'vendor/lib64/librelight_only.so',
+        'vendor/lib64/libsupermoon.so',
+        'vendor/lib64/libvideofilter_only.so',
+    ): blob_fixup()
         .call(rename_snpe_cxxabi_symbols, need_tmp_dir=False)
         .add_needed('libsnpe_cxxabi_shim.so'),
     (
