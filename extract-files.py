@@ -112,7 +112,9 @@ blob_fixups: blob_fixups_user_type = {
         b'[%s] openat: xiaomi_sysfs_fd,failed:[fingerdown]\x00\x00\x00',
     ),
     'vendor/etc/libnfc-nxp.conf': blob_fixup()
-        .regex_replace('DEVICE_HOST_WHITE_LIST', 'DEVICE_HOST_ALLOW_LIST'),
+        .regex_replace('DEVICE_HOST_WHITE_LIST', 'DEVICE_HOST_ALLOW_LIST')
+        .regex_replace(r'(NXPLOG_[A-Z]+_LOGLEVEL)=0x03', r'\1=0x01')
+        .regex_replace('NFC_DEBUG_ENABLED=1', 'NFC_DEBUG_ENABLED=0'),
     (
         'vendor/lib64/libSNPE.so',
         'vendor/lib64/libcamera_scene.so',
