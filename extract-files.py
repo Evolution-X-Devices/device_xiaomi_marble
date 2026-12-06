@@ -229,6 +229,19 @@ blob_fixups: blob_fixups_user_type = {
             'f7 03 00 2a 00 20 80 52 f5 03 02 2a f6 03 01 2a',
             'f7 03 00 2a 00 a6 81 52 f5 03 02 2a f6 03 01 2a',
         ),
+    'vendor/lib64/libmis_plugin_vidhance.so': blob_fixup()
+        .sig_replace(
+            '5f a0 00 94 00 20 80 52 51 a0 00 94 e1 03 19 aa',
+            '5f a0 00 94 00 a6 81 52 51 a0 00 94 e1 03 19 aa',
+        )
+        .sig_replace(
+            'b7 6a 00 94 00 20 80 52 a9 6a 00 94 48 ff ff b0',
+            'b7 6a 00 94 00 a6 81 52 a9 6a 00 94 48 ff ff b0',
+        )
+        .sig_replace(
+            'fa 03 00 2a 00 20 80 52 d0 68 00 94 e1 03 15 aa',
+            'fa 03 00 2a 00 a6 81 52 d0 68 00 94 e1 03 15 aa',
+        ),
     (
         'vendor/lib64/libTrueSight.so',
         'vendor/lib64/libalLDC.so',
