@@ -1053,7 +1053,7 @@ vendor/firmware/187_signalSwitch_P_RTP.bin:vendor/etc/vibrator/primitive_effect_
 vendor/firmware/170_slidingDamping_P_RTP.bin:vendor/etc/vibrator/primitive_effect_5.bin
 vendor/firmware/163_GestureBackRelease_P_RTP.bin:vendor/etc/vibrator/primitive_effect_6.bin
 vendor/firmware/7_ringTone2_P_RTP.bin:vendor/etc/vibrator/primitive_effect_7.bin
-vendor/firmware/86_lockscreenCameraEntry_P_RTP.bin:vendor/etc/vibrator/primitive_effect_8.bin
+vendor/firmware/92_notificationRemove_P_RTP.bin:vendor/etc/vibrator/primitive_effect_8.bin
 
 # VPU firmware
 vendor/firmware/vpu20_4v.b00

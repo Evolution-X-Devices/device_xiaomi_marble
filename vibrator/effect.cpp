@@ -53,7 +53,7 @@ constexpr uint32_t kDefaultPlayRateHz = 24000;
 constexpr uint32_t kDoubleClickGapMs = 50;
 constexpr uint32_t kPrimitiveMask = (1u << 15);
 constexpr float kSlowRiseGain = 3.0f;
-constexpr float kLowTickGain = 0.55f;
+constexpr float kLowTickGain = 0.5f;
 
 void scaleFifoSamples(std::vector<int8_t>& fifoData, float gain) {
     for (int8_t& sample : fifoData) {
