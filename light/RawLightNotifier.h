@@ -19,7 +19,7 @@ class RawLightNotifier : public SensorNotifier {
     explicit RawLightNotifier(sp<ISensorManager> manager);
     ~RawLightNotifier() override;
 
-    void handleRawLightEvent(const float raw[4]);
+    void handleRawLightEvent(const float raw[4], int64_t eventTimestampNs);
 
   protected:
     void notify() override;
@@ -47,6 +47,7 @@ class RawLightNotifier : public SensorNotifier {
     std::deque<EndedDbv> mDbvHistory;
     std::atomic<bool> mPanelActive{false};
     std::atomic<int> mCurrentDbv{0};
+    std::atomic<int64_t> mLastDbvIncreaseNs{0};
     std::atomic<int64_t> mLastEventTimeNs{0};
     bool mHasLastCwb = false;
     bool mLastCwbValid = false;

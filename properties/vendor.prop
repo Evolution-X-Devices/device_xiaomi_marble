@@ -3,6 +3,7 @@ ro.config.vc_call_vol_steps=11
 
 # Display
 vendor.display.disable_system_load_check=1
+vendor.display.enable_brightness_drm_prop=1
 vendor.display.idle_time=0
 
 # Fingerprint

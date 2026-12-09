@@ -19,6 +19,7 @@
 #include <android/binder_manager.h>
 #include <fcntl.h>
 #include <poll.h>
+#include <time.h>
 #include <vndk/hardware_buffer.h>
 
 #include <algorithm>
@@ -46,11 +47,17 @@ constexpr int kPanelPowerOn = 0;
 // sensor: xiaomi.sensor.ambientlight.raw
 constexpr uint32_t kSensorTypeAmbientlightRaw = 33171111;
 
-// tcs3701 raw streams at 50 Hz regardless of samplingPeriod. Drop events faster
-// than 4 Hz lock-free, then only issue CWB captures when DBV or raw counts
-// actually changed (2 Hz steady changes, 4 Hz large jumps, 0 Hz static screen).
-constexpr int64_t kSamplePeriodUs = 200000;
-constexpr int64_t kFastEventIntervalNs = 250000000LL;
+// tcs3701 raw streams at 50 Hz regardless of samplingPeriod. Request 250 ms
+// SLPI FIFO batching (falling back to 0 if rejected) and drop stale buffered
+// samples (>60 ms old) lock-free so CWB always pairs with the freshest raw ALS
+// sample at <=3.3 Hz (300 ms, matching stock notifier cadence). Only issue CWB
+// captures when DBV or raw counts actually changed (2 Hz steady, 3.3 Hz large
+// jumps, 0 Hz static screen).
+constexpr int32_t kSamplePeriodUs = 300000;
+constexpr int64_t kBatchLatencyUs = 250000;
+constexpr int64_t kMaxEventAgeNs = 60000000LL;
+constexpr int64_t kMaxStaleSkipAgeNs = 500000000LL;
+constexpr int64_t kFastEventIntervalNs = 300000000LL;
 constexpr int64_t kNormalCwbIntervalNs = 500000000LL;
 constexpr int64_t kFailedCwbRetryNs = 2000000000LL;
 constexpr float kRawChangeMinCounts = 15.0f;
@@ -58,8 +65,11 @@ constexpr float kRawChangeRel = 0.03f;
 constexpr float kBigChangeMinCounts = 100.0f;
 constexpr float kBigChangeRel = 0.20f;
 // A raw ALS sample still integrates panel light emitted shortly before it was
-// delivered; hold the previous peak DBV briefly when dimming to avoid bounce.
+// delivered; hold the previous peak DBV briefly when dimming to avoid bounce,
+// and defer brightening-only CWB captures briefly until DBV settles.
 constexpr int64_t kDimHoldNs = 150000000LL;
+constexpr int64_t kRampSettleNs = 150000000LL;
+constexpr int64_t kMaxRampDeferNs = 450000000LL;
 
 constexpr int kNumCwbSlots = 2;
 constexpr auto kCwbTimeout = std::chrono::milliseconds(150);
@@ -85,13 +95,21 @@ int64_t steadyNowNs() {
             .count();
 }
 
+int64_t boottimeNowNs() {
+    struct timespec ts{};
+    if (clock_gettime(CLOCK_BOOTTIME, &ts) != 0) {
+        return 0;
+    }
+    return static_cast<int64_t>(ts.tv_sec) * 1000000000LL + static_cast<int64_t>(ts.tv_nsec);
+}
+
 class RawLightSensorCallback : public IEventQueueCallback {
   public:
     explicit RawLightSensorCallback(RawLightNotifier* owner) : mOwner(owner) {}
 
     Return<void> onEvent(const Event& e) override {
         const float raw[4] = {e.u.vec4.x, e.u.vec4.y, e.u.vec4.z, e.u.vec4.w};
-        mOwner->handleRawLightEvent(raw);
+        mOwner->handleRawLightEvent(raw, e.timestamp);
         return Void();
     }
 
@@ -483,6 +501,7 @@ void RawLightNotifier::setCurrentDbv(int dbv) {
     const int prev = mCurrentDbv.exchange(dbv, std::memory_order_acq_rel);
     if (dbv == 0) {
         mDbvHistory.clear();
+        mLastDbvIncreaseNs.store(0, std::memory_order_release);
         return;
     }
     const int64_t nowNs = steadyNowNs();
@@ -490,6 +509,9 @@ void RawLightNotifier::setCurrentDbv(int dbv) {
     if (prev > dbv) {
         mDbvHistory.push_back({nowNs, prev});
     } else if (dbv > prev) {
+        if (prev > 0) {
+            mLastDbvIncreaseNs.store(nowNs, std::memory_order_release);
+        }
         while (!mDbvHistory.empty() && mDbvHistory.back().dbv <= dbv) {
             mDbvHistory.pop_back();
         }
@@ -541,9 +563,19 @@ void RawLightNotifier::sendReportedLux(float lux) {
     SscCalApiWrapper::getInstance().processMsg(&msg);
 }
 
-void RawLightNotifier::handleRawLightEvent(const float raw[4]) {
+void RawLightNotifier::handleRawLightEvent(const float raw[4], int64_t eventTimestampNs) {
     if (!mPanelActive.load(std::memory_order_acquire)) {
         return;
+    }
+
+    if (eventTimestampNs > 0) {
+        const int64_t bootNowNs = boottimeNowNs();
+        if (bootNowNs > 0) {
+            const int64_t ageNs = bootNowNs - eventTimestampNs;
+            if (ageNs > kMaxEventAgeNs && ageNs < kMaxStaleSkipAgeNs) {
+                return;
+            }
+        }
     }
 
     const int64_t nowNs = steadyNowNs();
@@ -592,6 +624,9 @@ void RawLightNotifier::handleRawLightEvent(const float raw[4]) {
         const int64_t sinceFallbackNs =
                 (mLastFallbackTimeNs != 0) ? (nowNs - mLastFallbackTimeNs) : INT64_MAX;
         const bool cwbBackoffActive = (mHasLastCwb && !mLastCwbValid);
+        const int64_t lastIncNs = mLastDbvIncreaseNs.load(std::memory_order_acquire);
+        const bool dbvRecentlyIncreased =
+                (lastIncNs != 0 && (nowNs - lastIncNs) < kRampSettleNs);
         if (cwbBackoffActive) {
             // While CWB is unavailable (DRM L1 / screen cast), rate-limit CWB retries
             // to 0.5 Hz and throttle fallback updates to 2 Hz.
@@ -600,8 +635,14 @@ void RawLightNotifier::handleRawLightEvent(const float raw[4]) {
             } else if ((dbvChanged || rawChanged) && sinceFallbackNs >= kNormalCwbIntervalNs) {
                 needFallbackOnly = true;
             }
-        } else if (!mHasLastCwb || dbvChanged) {
+        } else if (!mHasLastCwb) {
             needCwb = true;
+        } else if (dbvChanged) {
+            // Avoid phase-mismatched bleed over-subtraction mid brightening ramp;
+            // wait briefly for DBV to settle, capped at kMaxRampDeferNs.
+            if (!dbvRecentlyIncreased || bigChange || sinceCwbNs >= kMaxRampDeferNs) {
+                needCwb = true;
+            }
         } else if (rawChanged && (bigChange || sinceCwbNs >= kNormalCwbIntervalNs)) {
             needCwb = true;
         } else if (!rawChanged && mSettleSamples > 0) {
@@ -705,7 +746,10 @@ void RawLightNotifier::updateDisplayState(int powerState, int dbv) {
                 mSettleSamples = 0;
                 mProcessor->resetFilter();
             }
-            Result res = mQueue->enableSensor(mSensorHandle, kSamplePeriodUs, 0);
+            Result res = mQueue->enableSensor(mSensorHandle, kSamplePeriodUs, kBatchLatencyUs);
+            if (res != Result::OK) {
+                res = mQueue->enableSensor(mSensorHandle, kSamplePeriodUs, 0);
+            }
             if (res == Result::OK) {
                 mSensorEnabled = true;
             } else {
