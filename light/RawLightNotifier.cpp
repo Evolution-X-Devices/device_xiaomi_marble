@@ -47,19 +47,23 @@ constexpr int kPanelPowerOn = 0;
 // sensor: xiaomi.sensor.ambientlight.raw
 constexpr uint32_t kSensorTypeAmbientlightRaw = 33171111;
 
-// tcs3701 raw streams at 50 Hz regardless of samplingPeriod. Request 250 ms
+// tcs3701 raw streams at 50 Hz regardless of samplingPeriod. Request 300 ms
 // SLPI FIFO batching (falling back to 0 if rejected) and drop stale buffered
 // samples (>60 ms old) lock-free so CWB always pairs with the freshest raw ALS
-// sample at <=3.3 Hz (300 ms, matching stock notifier cadence). Only issue CWB
-// captures when DBV or raw counts actually changed (2 Hz steady, 3.3 Hz large
-// jumps, 0 Hz static screen).
+// sample at <=3.3 Hz (matching stock notifier cadence without 250/300 ms beat).
+// Only issue CWB captures when DBV or raw counts actually changed (2 Hz steady,
+// 3.3 Hz large jumps, 0 Hz static screen or bright sunlight where OLED bleed
+// is negligible).
 constexpr int32_t kSamplePeriodUs = 300000;
-constexpr int64_t kBatchLatencyUs = 250000;
+constexpr int64_t kBatchLatencyUs = 300000;
 constexpr int64_t kMaxEventAgeNs = 60000000LL;
 constexpr int64_t kMaxStaleSkipAgeNs = 500000000LL;
-constexpr int64_t kFastEventIntervalNs = 300000000LL;
+constexpr int64_t kFastEventIntervalNs = 220000000LL;
 constexpr int64_t kNormalCwbIntervalNs = 500000000LL;
 constexpr int64_t kFailedCwbRetryNs = 2000000000LL;
+constexpr float kSaturationThreshold = 16774832.0f;
+constexpr float kCwbSkipMinLux = 50.0f;
+constexpr float kCwbSkipMaxRelSpread = 0.04f;
 constexpr float kRawChangeMinCounts = 15.0f;
 constexpr float kRawChangeRel = 0.03f;
 constexpr float kBigChangeMinCounts = 100.0f;
@@ -552,6 +556,9 @@ void RawLightNotifier::sendBrightness(int dbv) {
 
 void RawLightNotifier::sendReportedLux(float lux) {
     std::lock_guard<std::mutex> lock(mSscMutex);
+    if (!mPanelActive.load(std::memory_order_acquire)) {
+        return;
+    }
     _oem_msg msg{};
     msg.sensorType = kSensorTypeAmbientlightRaw;
     msg.notifyType = REPORT_VALUE;
@@ -596,11 +603,17 @@ void RawLightNotifier::handleRawLightEvent(const float raw[4], int64_t eventTime
     bool needCwb = false;
     bool isSettleCapture = false;
     bool needFallbackOnly = false;
+    bool skipCwbDirect = false;
+    float reportLux = 0.0f;
+    bool shouldReport = false;
     float r = 0.0f, g = 0.0f, b = 0.0f;
     bool hasCwb = false;
 
     {
         std::lock_guard<std::mutex> lock(mAlgoMutex);
+        if (!mPanelActive.load(std::memory_order_acquire)) {
+            return;
+        }
         const bool dbvChanged = (!mHasLastCwb || dbv != mLastCwbDbv);
         bool rawChanged = !mHasLastCwb;
         bool bigChange = !mHasLastCwb;
@@ -651,6 +664,71 @@ void RawLightNotifier::handleRawLightEvent(const float raw[4], int64_t eventTime
             needCwb = true;
             isSettleCapture = true;
         }
+
+        if (needCwb || needFallbackOnly) {
+            // In bright sunlight or sensor saturation, worst-case OLED bleed is
+            // negligible (<=2% error, below the 5% report deadband); bypass CWB to
+            // avoid composer locking and forced SF Refresh() repaints. Low-light
+            // Even Dimmer (<50 lux) and channels below whiteBleed always keep CWB.
+            const bool allZeroRaw =
+                    (raw[0] == 0.0f && raw[1] == 0.0f && raw[2] == 0.0f && raw[3] == 0.0f);
+            const bool saturatedRaw =
+                    (raw[0] > kSaturationThreshold || raw[1] > kSaturationThreshold ||
+                     raw[2] > kSaturationThreshold);
+            float directLux = 0.0f;
+            if (allZeroRaw) {
+                skipCwbDirect = true;
+                directLux = 0.0f;
+            } else if (saturatedRaw) {
+                skipCwbDirect = true;
+                const double zeroBleed[4] = {0.0, 0.0, 0.0, 0.0};
+                directLux = mProcessor->computeLux(raw, zeroBleed);
+            } else {
+                double whiteBleed[4] = {0.0, 0.0, 0.0, 0.0};
+                const double zeroBleed[4] = {0.0, 0.0, 0.0, 0.0};
+                mProcessor->estimateBleed(static_cast<float>(dbv), 1.0f, 1.0f, 1.0f, whiteBleed);
+                bool rawAboveBleed = true;
+                for (int c = 0; c < 4; ++c) {
+                    if (static_cast<double>(raw[c]) < whiteBleed[c]) {
+                        rawAboveBleed = false;
+                        break;
+                    }
+                }
+                if (rawAboveBleed) {
+                    const float minLux = mProcessor->computeLux(raw, whiteBleed);
+                    const float maxLux = std::max(minLux, mProcessor->computeLux(raw, zeroBleed));
+                    if (minLux >= kCwbSkipMinLux &&
+                        (maxLux - minLux) <= kCwbSkipMaxRelSpread * maxLux) {
+                        skipCwbDirect = true;
+                        directLux = static_cast<float>(
+                                std::round(0.5 * (minLux + maxLux) * 10.0) / 10.0);
+                    }
+                }
+            }
+
+            if (skipCwbDirect) {
+                needCwb = false;
+                needFallbackOnly = false;
+                mHasLastCwb = true;
+                mLastCwbValid = true;
+                mLastCwbDbv = dbv;
+                mLastCwbTimeNs = nowNs;
+                for (int c = 0; c < 4; ++c) {
+                    mLastCwbRaw[c] = raw[c];
+                }
+                mSettleSamples = 0;
+                mLastValidLux = directLux;
+                mHasLastValidLux = true;
+                shouldReport = mProcessor->filterAndCheckReport(directLux, &reportLux);
+            }
+        }
+    }
+
+    if (skipCwbDirect) {
+        if (shouldReport) {
+            sendReportedLux(reportLux);
+        }
+        return;
     }
 
     if (!needCwb && !needFallbackOnly) {
@@ -667,10 +745,11 @@ void RawLightNotifier::handleRawLightEvent(const float raw[4], int64_t eventTime
         }
     }
 
-    float reportLux = 0.0f;
-    bool shouldReport = false;
     {
         std::lock_guard<std::mutex> lock(mAlgoMutex);
+        if (!mPanelActive.load(std::memory_order_acquire)) {
+            return;
+        }
         if (needCwb) {
             mHasLastCwb = true;
             mLastCwbValid = hasCwb;
