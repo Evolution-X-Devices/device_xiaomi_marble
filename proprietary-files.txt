@@ -1025,6 +1025,7 @@ vendor/firmware/6_ringTone1_P_RTP.bin:vendor/etc/vibrator/effect_6.bin
 vendor/firmware/7_ringTone2_P_RTP.bin:vendor/etc/vibrator/effect_7.bin
 vendor/firmware/8_ringTone3_P_RTP.bin:vendor/etc/vibrator/effect_8.bin
 vendor/firmware/9_ringTone4_P_RTP.bin:vendor/etc/vibrator/effect_9.bin
+vendor/firmware/7_ringTone2_P_RTP.bin:vendor/etc/vibrator/effect_21.bin
 vendor/firmware/0_click_P_RTP.bin:vendor/etc/vibrator/primitive_effect_1.bin
 vendor/firmware/3_thud_P_RTP.bin:vendor/etc/vibrator/primitive_effect_2.bin
 vendor/firmware/162_GestureBackPull_P_RTP.bin:vendor/etc/vibrator/primitive_effect_3.bin
