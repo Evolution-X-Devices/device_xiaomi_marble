@@ -121,7 +121,9 @@ blob_fixups: blob_fixups_user_type = {
         .call(rename_snpe_cxxabi_symbols, need_tmp_dir=False)
         .add_needed('libsnpe_cxxabi_shim.so'),
     (
+        'vendor/etc/displayconfig/display_id_4630946370515662721.xml',
         'vendor/etc/displayconfig/display_id_4630946370515662722.xml',
+        'vendor/etc/displayconfig/display_id_4630946480857061761.xml',
         'vendor/etc/displayconfig/display_id_4630946480857061762.xml',
     ): blob_fixup()
         .regex_replace(
