@@ -11,5 +11,8 @@ ro.surface_flinger.uclamp.min=205
 # Fingerprint
 persist.vendor.fingerprint.type=side
 
+# Sensors
+ro.vendor.sensors.notifier.light_sensors.primary=33171111
+
 # System properties
 ro.product.property_source_order=odm,vendor,product,system_ext,system
