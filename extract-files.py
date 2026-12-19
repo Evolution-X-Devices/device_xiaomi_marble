@@ -244,6 +244,26 @@ blob_fixups: blob_fixups_user_type = {
             r'\2',
         )
         .regex_replace(
+            r'(</highBrightnessMode>\n)(    <screenBrightnessRampFastDecrease>)',
+            r'\1'
+            r'    <refreshRate>\n'
+            r'        <lowerBlockingZoneConfigs>\n'
+            r'            <defaultRefreshRate>120</defaultRefreshRate>\n'
+            r'            <blockingZoneThreshold>\n'
+            r'                <displayBrightnessPoint>\n'
+            r'                    <lux>-1</lux>\n'
+            r'                    <nits>23.625</nits>\n'
+            r'                </displayBrightnessPoint>\n'
+            r'                <displayBrightnessPoint>\n'
+            r'                    <lux>15</lux>\n'
+            r'                    <nits>39.375</nits>\n'
+            r'                </displayBrightnessPoint>\n'
+            r'            </blockingZoneThreshold>\n'
+            r'        </lowerBlockingZoneConfigs>\n'
+            r'    </refreshRate>\n'
+            r'\2',
+        )
+        .regex_replace(
             r'(<ambientLightHorizonShort>1000</ambientLightHorizonShort>\n)(</displayConfiguration>)',
             r'\1'
             r'    <evenDimmer enabled="true">\n'
