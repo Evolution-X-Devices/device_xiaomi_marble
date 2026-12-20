@@ -1,6 +1,9 @@
 # Audio
 ro.config.vc_call_vol_steps=11
 
+# Camera
+vendor.camera.aux.packagelist=com.android.camera,org.codeaurora.snapcam,com.android.MGC,com.google.android.GoogleCamera
+
 # Display
 vendor.display.disable_system_load_check=1
 vendor.display.idle_time=0
