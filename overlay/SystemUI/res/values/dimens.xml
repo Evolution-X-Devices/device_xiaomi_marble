@@ -34,4 +34,8 @@
     <dimen name="status_bar_padding_end">0dp</dimen>
 
     <dimen name="display_cutout_margin_consumption">-16px</dimen>
+
+    <!-- Maximum status bar burn-in protection offsets -->
+    <dimen name="status_bar_burn_in_max_offset_x">8px</dimen>
+    <dimen name="status_bar_burn_in_max_offset_y">4px</dimen>
 </resources>

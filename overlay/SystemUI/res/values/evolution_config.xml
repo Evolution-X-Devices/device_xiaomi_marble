@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+     SPDX-FileCopyrightText: Evolution X
+     SPDX-License-Identifier: Apache-2.0
+-->
+<resources>
+    <!-- Shift the status bar content periodically to avoid OLED burn-in -->
+    <bool name="config_statusBarBurnInProtection">true</bool>
+</resources>
