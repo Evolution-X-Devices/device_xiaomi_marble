@@ -4,6 +4,9 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 
+# Wi-Fi Display, we ship our own WfdCommon
+TARGET_PROVIDES_WFD := true
+
 # Inherit from marble device
 $(call inherit-product, device/xiaomi/marble/device.mk)
 
