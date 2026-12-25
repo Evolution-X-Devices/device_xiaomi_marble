@@ -54,11 +54,5 @@
     "target_path": "kernel/platform/kernel-6.6/vendor/xiaomi/sm8450-build",
     "remote": "github-non-los",
     "branch": "lineage-24.0-6.6"
-  },
-  {
-    "repository": "kenway214/packages_apps_GameBar",
-    "target_path": "packages/apps/GameBar",
-    "remote": "github-non-los",
-    "branch": "lineage-23.2"
   }
 ]

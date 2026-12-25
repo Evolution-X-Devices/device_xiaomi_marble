@@ -42,9 +42,6 @@ PRODUCT_COPY_FILES += \
 $(call soong_config_set,bluetooth,a2dp_sbc_encoder_sample_rates,44100$(comma)48000)
 $(call soong_config_set,bluetooth,a2dp_sbc_encoder_channel_modes,MONO$(comma)JOINT_STEREO$(comma)DUAL)
 
-# Gamebar
-$(call inherit-product, packages/apps/GameBar/gamebar.mk)
-
 # Light
 $(call soong_config_set,xiaomi_sm8450_sensor_notifier,extension_lib,//device/xiaomi/sm8450-common:libsensor-notifier-ext-udals)
 
